@@ -53,6 +53,12 @@
 
 以上选项既可以在一键启动命令 `vagrant up` 之前配置，也可以在其执行之后配置。在调整完之后，运行 `vagrant provision` 命令以生效配置。
 
+### 网络和版本兼容
+
+虚拟机默认私网地址为 `192.168.133.100`。如与现有网段冲突，在宿主机为当前项目设置 `DEVBOX_IP`，例如在 Bash 中执行 `export DEVBOX_IP=10.20.30.8`。请选择虚拟化环境允许且未占用的 IPv4 地址，并在后续 Vagrant 命令中保留同一设置。已有虚拟机更改地址后请执行 `vagrant reload --provision`，仅运行置备不会重新配置虚拟网卡。
+
+Node.js 安装器按虚拟机内的 `x86_64` 或 `aarch64` 选择对应发行包。这项适配不保证基础镜像和虚拟化软件支持所有宿主机。已有 Node.js 或 Maven 命令的版本与配置不同时，置备会提示差异并保留当前安装。要更换受管版本，先保留原版本号并关闭对应开关，运行置备卸载，再设置新版本、打开开关并重新置备。外部安装由原安装工具管理。
+
 ## 一键启动
 
 启动命令很简单，按照 Vagrant 官方建议，只需要执行 `vagrant up` 即可一键启动，命令如下：
@@ -153,6 +159,21 @@ end
 vagrant provision --provision-with my_provisioner
 ```
 
+
+## 维护与测试
+
+常驻软件的安装顺序和版本摘要由 `lib/installer.sh` 中的 `installer_components` 决定。每项依次声明组件目录、开关键、安装函数和一个或多个版本查询函数。安装函数在开关关闭时也会被调用，只有明确返回关闭状态才可进入卸载分支。新增开关时请同步更新 `config.properties`、`lib/config.sh` 的必填开关和相关用例。
+
+在项目根目录执行以下离线测试。使用 Bash 5、GNU 命令行工具和 Ruby 3。测试使用临时目录和模拟命令，不会启动虚拟机。
+
+```bash
+set -e
+ruby -c Vagrantfile
+ruby tests/provisioners.rb
+for suite in tests/*.sh; do bash "$suite"; done
+```
+
+发布前请在一次性虚拟机上验证首次启动、重复置备、按名运行脚本和旧 Ruby 扩展，并确认关闭开关后用户自行安装的 Node.js、Maven 目录仍保留。
 
 ## License
 

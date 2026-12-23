@@ -6,6 +6,8 @@ require "fileutils"
 require "stringio"
 require_relative "../lib/provisioners"
 
+ENV.delete("DEVBOX_IP")
+
 module Vagrant
   class VM
     attr_accessor :box, :box_check_update
@@ -132,6 +134,18 @@ module ProvisionerTests
       assert(!options.key?(:run))
       equal("", output)
     end
+  end
+
+  def self.test_private_network_address
+    ENV["DEVBOX_IP"] = "10.20.30.8"
+    project do |vm|
+      equal("10.20.30.8", vm.networks.first.last[:ip])
+      equal("10.20.30.8", vm.registrations.first.last[:env]["DEVBOX_IP"])
+    end
+    ENV["DEVBOX_IP"] = "10.20.30.256"
+    raises(ArgumentError, "DEVBOX_IP") { project }
+  ensure
+    ENV.delete("DEVBOX_IP")
   end
 
   def self.test_sorted_entries_paths_and_ruby_timing

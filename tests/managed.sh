@@ -224,6 +224,33 @@ unsafe_target() {
   [[ ! -s $ACTIONS ]] || fail 'Unsafe removal performed operations'
 }
 
+architecture() {
+  ARCH=$1
+  if [[ $ARCH == unknown ]]; then
+    if npm::installer; then fail 'Unknown architecture accepted'; fi
+    ENABLED=false
+    npm::installer || fail 'Disabled Node blocked an unrelated architecture'
+    [[ ! -s $ACTIONS ]] || fail 'Unknown architecture performed operations'
+  else
+    [[ $(npm::architecture) == "$2" ]] || fail 'Wrong architecture mapping'
+    PAYLOAD="node-v$VERSION-linux-$2"
+    DIRECTORY="$CASE_ROOT/opt/$PAYLOAD"
+    success
+    grep -q "linux-$2.tar.xz" "$ACTIONS" || fail 'Wrong architecture download'
+  fi
+}
+version_notice() {
+  EXTERNAL=1
+  INSTALLED_VERSION=$1
+  "$COMPONENT::installer"
+  [[ ! -s $ACTIONS ]] || fail 'External command modified'
+  if [[ $INSTALLED_VERSION == "$VERSION" ]]; then
+    [[ ! -s $MESSAGES ]] || fail 'Equal versions reported as different'
+  else
+    grep -q 'version differs' "$MESSAGES" || fail 'Missing version difference notice'
+  fi
+}
+
 for component in npm maven; do
   for flag in invalid '' TRUE; do run "$component-flag-${flag:-empty}" "$component" invalid_flag "$flag"; done
   for flag in true false; do run "$component-legacy-$flag" "$component" legacy "$flag"; done
@@ -237,6 +264,12 @@ for component in npm maven; do
   run "$component-success" "$component" success
   run "$component-remove-failure" "$component" remove_failure
   run "$component-unsafe-target" "$component" unsafe_target
+  run "$component-version-diff" "$component" version_notice 1.0.0
+  if [[ $component == npm ]]; then expected=20.11.1; else expected=3.9.6; fi
+  run "$component-version-same" "$component" version_notice "$expected"
 done
 run maven-fail-java maven failure java
+run npm-x86_64 npm architecture x86_64 x64
+run npm-aarch64 npm architecture aarch64 arm64
+run npm-unknown npm architecture unknown
 printf 'Passed %s isolated cases.\n' "$count"

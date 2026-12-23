@@ -26,11 +26,14 @@ maven::accelerate() {
 }
 
 maven::install() {
-  local directory version major
+  local directory version major actual
   directory=$(maven::directory) || return
   version=$(config::get installer.maven.version) || return
   major=${version%%.*}
   if has_command mvn; then
+    has_command java || openjdk::install || return
+    actual=$(maven::version) || actual=unknown
+    managed::version_notice Maven "$version" "${actual:-unknown}"
     return 0
   fi
   # Refuse external directories before attempting any dependency installation.
@@ -50,6 +53,7 @@ maven::install() {
 maven::uninstall() {
   local directory pattern
   directory=$(maven::directory) || return
+  [[ -e $directory ]] || return 0
   if ! managed::owned maven "$directory"; then
     log::warn "Keeping other/legacy Maven installations; no matching devbox marker at $directory."
     return 0

@@ -131,3 +131,9 @@ managed::context_pattern() {
   # setup::del_context embeds this in a sed address; escape its delimiter too.
   printf '%s\n' "$1" | sed 's/[][\\.^$*\/]/\\&/g; s/$/\\(\\\/\\|$\\)/'
 }
+
+managed::version_notice() {
+  if [[ $2 != "$3" ]]; then
+    log::warn "$1 version differs: configured $2, installed $3; keeping the existing installation."
+  fi
+}
