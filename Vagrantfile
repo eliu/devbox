@@ -14,7 +14,8 @@ Vagrant.configure("2") do |config|
   end
   config.vm.network "private_network", ip: private_ip
   config.vm.provider "virtualbox" do |vb|
-    vb.cpus = 2
+    # UEFI + NEM hangs during AP startup with more than one vCPU.
+    vb.cpus = 1
     vb.memory = 2048
   end
 
