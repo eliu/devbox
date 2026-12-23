@@ -6,23 +6,29 @@ require setup
 OPENJDK_VERSION="$(config::get installer.openjdk.version)"
 
 openjdk::installer() {
-  config::get installer.openjdk.enabled && openjdk::install || openjdk::uninstall
+  local status=0
+  config::get installer.openjdk.enabled || status=$?
+  case $status in
+    0) openjdk::install ;;
+    1) openjdk::uninstall ;;
+    *) return "$status" ;;
+  esac
 }
 
 openjdk::install() {
   has_command java || {
     log::info "Installing openjdk-${OPENJDK_VERSION}-devel..."
-    dnf install $QUIET_FLAG_Q -y java-${OPENJDK_VERSION}-openjdk-devel >$QUIET_STDOUT
+    dnf install $QUIET_FLAG_Q -y "java-${OPENJDK_VERSION}-openjdk-devel" >"$QUIET_STDOUT"
     setup::add_context "JAVA_HOME" "export JAVA_HOME=$(readlink -f /etc/alternatives/java_sdk_openjdk)"
   }
 }
 
 openjdk::uninstall() {
-  has_command java && {
+  if has_command java; then
     setup::del_context "JAVA_HOME"
     log::info "Uninstalling openjdk-${OPENJDK_VERSION}-devel..."
-    dnf remove $QUIET_FLAG_Q -y java-${OPENJDK_VERSION}-openjdk-devel >$QUIET_STDOUT
-  } || true
+    dnf remove $QUIET_FLAG_Q -y "java-${OPENJDK_VERSION}-openjdk-devel" >"$QUIET_STDOUT"
+  fi
 }
 
 openjdk::version() {

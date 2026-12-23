@@ -3,7 +3,13 @@ require vagrant
 require repo
 
 cri::installer() {
-  config::get installer.container.enabled && cri::install || cri::remove
+  local status=0
+  config::get installer.container.enabled || status=$?
+  case $status in
+    0) cri::install ;;
+    1) cri::remove ;;
+    *) return "$status" ;;
+  esac
 }
 
 #===  FUNCTION  ================================================================
@@ -26,10 +32,10 @@ podman::install() {
   has_command podman || {
     has_command python3 pip3 || log::fatal "You must enable python3-pip first."
     log::info "Installing podman..."
-    dnf install $QUIET_FLAG_Q -y podman >$QUIET_STDOUT 2>&1
+    dnf install $QUIET_FLAG_Q -y podman >"$QUIET_STDOUT" 2>&1
 
     log::info "Installing podman compose as user vagrant..."
-    vg::exec "pip3 $QUIET_FLAG_Q install podman-compose" >$QUIET_STDOUT 2>&1
+    vg::exec "pip3 $QUIET_FLAG_Q install podman-compose" >"$QUIET_STDOUT" 2>&1
     podman::accelerate
   }
 }
@@ -40,12 +46,12 @@ podman::install() {
 # PARAMETER  1: ---
 #===============================================================================
 podman::remove() {
-  has_command podman && {
+  if has_command podman; then
     log::info "Uninstalling podman-compose..."
-    vg::exec "pip3 $QUIET_FLAG_Q uninstall podman-compose" >$QUIET_STDOUT 2>&1
+    vg::exec "pip3 $QUIET_FLAG_Q uninstall podman-compose" >"$QUIET_STDOUT" 2>&1
     log::info "Uninstalling podman..."
-    dnf remove $QUIET_FLAG_Q -y podman >$QUIET_STDOUT 2>&1
-  } || true
+    dnf remove $QUIET_FLAG_Q -y podman >"$QUIET_STDOUT" 2>&1
+  fi
 }
 
 #===  FUNCTION  ================================================================
@@ -79,16 +85,16 @@ docker::install() {
     log::info "Installing docker-ce..."
 
     log::verbose "Performing installation..."
-    dnf install $QUIET_FLAG_Q -y docker-ce >$QUIET_STDOUT 2>&1
+    dnf install $QUIET_FLAG_Q -y docker-ce >"$QUIET_STDOUT" 2>&1
 
     log::verbose "Accelerating registry..."
     docker::accelerate
 
     log::verbose "Starting service..."
-    systemctl start docker >$QUIET_STDOUT 2>&1
+    systemctl start docker >"$QUIET_STDOUT" 2>&1
 
     log::verbose "Enabling docker service..."
-    systemctl enable docker >$QUIET_STDOUT 2>&1
+    systemctl enable docker >"$QUIET_STDOUT" 2>&1
     
     log::verbose "Add vagrant user to docker group..."
     vg::add_user_group docker
@@ -101,10 +107,10 @@ docker::install() {
 # PARAMETER  1: ---
 #===============================================================================
 docker::remove() {
-  has_command docker && {
+  if has_command docker; then
     log::info "Uninstalling docker-ce...."
-    dnf remove $QUIET_FLAG_Q -y docker-ce >$QUIET_STDOUT 2>&1
-  } || true
+    dnf remove $QUIET_FLAG_Q -y docker-ce >"$QUIET_STDOUT" 2>&1
+  fi
 }
 
 #===  FUNCTION  ================================================================
@@ -126,7 +132,7 @@ docker::config_repo() {
     log::verbose "Configuring docker-ce repo..."
     dnf config-manager \
       --add-repo=https://mirrors.aliyun.com/docker-ce/linux/centos/docker-ce.repo \
-      >$QUIET_STDOUT 2>&1
+      >"$QUIET_STDOUT" 2>&1
     repo::notify_cache
   }
 }
@@ -137,7 +143,13 @@ docker::config_repo() {
 # PARAMETER  1: ---
 #===============================================================================
 cri::config_repo() {
-  config::get installer.container.enabled && docker::config_repo || true
+  local status=0
+  config::get installer.container.enabled || status=$?
+  case $status in
+    0) docker::config_repo ;;
+    1) ;;
+    *) return "$status" ;;
+  esac
 }
 
 #===  FUNCTION  ================================================================
@@ -164,7 +176,7 @@ cri::remove() {
 # PARAMETER  1: ---
 #===============================================================================
 cri::cmd() {
-  $CRI_COMMAND $@
+  "$CRI_COMMAND" "$@"
 }
 
 #===  FUNCTION  ================================================================
@@ -173,7 +185,11 @@ cri::cmd() {
 # PARAMETER  1: ---
 #===============================================================================
 cri::compose() {
-  cri::is_podman && podman-compose $@ || docker compose $@
+  if cri::is_podman; then
+    podman-compose "$@"
+  else
+    docker compose "$@"
+  fi
 }
 
 #===  FUNCTION  ================================================================
@@ -194,4 +210,8 @@ cri::is_podman() {
   [[ 'podman' = $(config::get installer.container.runtime) ]]
 }
 
-export CRI_COMMAND=$(cri::is_podman && echo "podman" || echo "docker")
+if cri::is_podman; then
+  export CRI_COMMAND=podman
+else
+  export CRI_COMMAND=docker
+fi
