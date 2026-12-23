@@ -108,11 +108,27 @@ default: VERSION    NPM      11.3.0
 
 ## 置备器
 
-当前的开发环境提供了一个常用的置备器（Provisioner）来按需执行特定的任务。开发环境通过 `vagrant up` 启动成功之后，就可以通过 `vagrant provision --provision-with <provisioner>` 来运行置备器。
+先执行 `vagrant up` 启动虚拟机。普通任务使用单文件脚本，需要自定义 Vagrant 配置或注册多个任务时使用 Ruby。
 
-### 自定义置备器
+### 单文件脚本
 
-自定义自己的置备器，基本步骤如下：
+在 `provisioners/` 目录下新建 `hello.sh`，无需修改 Vagrantfile。
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+echo "Hello from devbox"
+```
+
+执行 `vagrant provision --provision-with hello`。Vagrant 会把脚本上传到虚拟机，以普通 SSH 用户运行。脚本不继承启动脚本中的函数，如需公共函数，请显式加载 `/vagrant/include/devbox.env`。
+
+- 只扫描直属的 `.sh` 文件，去掉后缀就是任务名。名称以英文字母或数字开头，其余字符可以是英文字母、数字、下划线和短横线。`shell` 为保留名。
+- 新脚本只在按名指定时执行，普通 `vagrant up` 和 `vagrant provision` 会跳过它们。
+- 先按目录名加载旧 Ruby 扩展，再按文件名注册脚本。脚本与 Ruby 实际注册的任务重名时会报告冲突路径。旧扩展仍自行决定执行时机和权限。
+
+### Ruby 扩展
+
+按下面的步骤添加一个按需执行的任务。
 
 1. [必需] 创建 `provisioners/my_provisioner/`。加载器会将下划线分隔的目录名转换为 Ruby 常量名 `MyProvisioner`。
 2. [可选] 在新目录下创建一个 `config` 目录，用于存放置备器的配置文件。
