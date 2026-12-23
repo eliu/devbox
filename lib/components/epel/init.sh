@@ -7,18 +7,24 @@ require config
 # Scope: private
 # ----------------------------------------------------------------
 epel::installer() {
-  config::get installer.epel.enabled && {
-    dnf list installed "epel*" > /dev/null 2>&1 || {
-      log::info "Installing epel-release..."
-      dnf install $QUIET_FLAG_Q -y epel-release >$QUIET_STDOUT 2>&1
-      epel::accelerate
-    }
-  } || {
-    dnf list installed "epel*" > /dev/null 2>&1 && {
-      log::info "Uninstalling epel-release..."
-      dnf remove $QUIET_FLAG_Q -y epel-release >$QUIET_STDOUT 2>&1
-    } || true
-  }
+  local status=0
+  config::get installer.epel.enabled || status=$?
+  case $status in
+    0)
+      if ! dnf list installed "epel*" > /dev/null 2>&1; then
+        log::info "Installing epel-release..."
+        dnf install $QUIET_FLAG_Q -y epel-release >"$QUIET_STDOUT" 2>&1
+        epel::accelerate
+      fi
+      ;;
+    1)
+      if dnf list installed "epel*" > /dev/null 2>&1; then
+        log::info "Uninstalling epel-release..."
+        dnf remove $QUIET_FLAG_Q -y epel-release >"$QUIET_STDOUT" 2>&1
+      fi
+      ;;
+    *) return "$status" ;;
+  esac
 }
 
 epel::accelerate() {

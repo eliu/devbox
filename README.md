@@ -22,7 +22,7 @@
 
 | 软件/系统        | 默认版本              | 备注                                             |
 | ---------------- | --------------------- | ------------------------------------------------ |
-| Vagrant Box 镜像 | `bento/rockylinux-10` | 基础镜像，提供 Rocky Linux 9 操作系统            |
+| Vagrant Box 镜像 | `bento/rockylinux-10` | 基础镜像，提供 Rocky Linux 10 操作系统            |
 | OpenJDK          | 21                    |                                                  |
 | Apache Maven     | 3.9.12                |                                                  |
 | Git              | 2.47.3                | 版本控制                                         |
@@ -32,9 +32,11 @@
 
 ## 配置选项
 
-devbox 中所安装的所有基础软件都可通过配置文件来控制是否要安装，配置文件路径为 `config.properties`，支持的选项及说明如下表所示。默认选项是全部禁用的，开发人员按需更改选项，如需启用，将选项值从 `false` 改为 `true` 即可。
+在 `config.properties` 中选择要安装的软件。下表中的开关默认关闭，基础环境准备仍会执行。
 
-> 提示：`true` 代表安装，`false` 代表卸载。
+> 安装开关只接受小写 `true`（安装）或 `false`（卸载）。请保留默认文件中的所有开关。缺少开关或填写非法值时，置备会在安装前停止。
+>
+> Node.js 和 Maven 只会卸载与当前配置匹配、带有 devbox 管理标记的安装目录。旧版本或手工安装的目录会保留。关闭主机名配置时只清理 devbox 新增且有标记的 hosts 记录。
 
 | 选项                         | 类型   | 含义                                            | 默认值      |
 | ---------------------------- | ------ | ----------------------------------------------- | ----------- |
@@ -47,7 +49,7 @@ devbox 中所安装的所有基础软件都可通过配置文件来控制是否�
 | installer.maven.enabled      | 布尔   | 是否安装 `Apache Maven`                         | false       |
 | installer.npm.enabled   | 布尔   | 是否安装 Node.js | false       |
 | installer.container.enabled  | 布尔   | 是否安装容器运行时                              | false       |
-| installer.containert.runtime | 字符串 | 容器运行时：podman 或者 docker                  | docker      |
+| installer.container.runtime | 字符串 | 容器运行时：podman 或者 docker                  | docker      |
 
 以上选项既可以在一键启动命令 `vagrant up` 之前配置，也可以在其执行之后配置。在调整完之后，运行 `vagrant provision` 命令以生效配置。
 
@@ -112,7 +114,7 @@ default: VERSION    NPM      11.3.0
 
 自定义自己的置备器，基本步骤如下：
 
-1. [必需] 在 `provisioners` 目录下创建一个新的目录，目录名就是你自定义的置备器名称，例如 `my_provisioner`。
+1. [必需] 创建 `provisioners/my_provisioner/`。加载器会将下划线分隔的目录名转换为 Ruby 常量名 `MyProvisioner`。
 2. [可选] 在新目录下创建一个 `config` 目录，用于存放置备器的配置文件。
 3. [必需] 在新目录下创建一个 `provision.rb` 文件，用于定义置备器的运行环境和任务，例如：
 ```ruby
@@ -122,13 +124,18 @@ class MyProvisioner
   @name = "my_provisioner"
   @enabled = true
 
-  def provision(config)
-    config.vm.provision 'shell', inline: 'echo "Hello, World!"'
+  def self.provision(config)
+    config.vm.provision @name, type: "shell", run: "never",
+                        privileged: false, inline: "echo hello"
   end
 end
 ```
 
-之后运行：`vagrant provision --provision-with "my_provisioner"`
+`@enabled` 控制是否调用类方法。Ruby 文件会先在宿主机加载，请只使用可信代码。`config.vm.provision` 的第一个参数决定命令行使用的注册名。示例中的 `run: "never"` 让任务仅在显式指定时执行。
+
+```sh
+vagrant provision --provision-with my_provisioner
+```
 
 
 ## License

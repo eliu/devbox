@@ -2,17 +2,23 @@ require logging
 require config
 
 git::installer() {
-  config::get installer.git.enabled && {
-    has_command git || {
-      log::info "Installing git..."
-      dnf install $QUIET_FLAG_Q -y git >$QUIET_STDOUT
-    } 
-  } || {
-    has_command git && {
-      log::info "Uninstalling git..."
-      dnf remove $QUIET_FLAG_Q -y git >$QUIET_STDOUT
-    } || true
-  }
+  local status=0
+  config::get installer.git.enabled || status=$?
+  case $status in
+    0)
+      if ! has_command git; then
+        log::info "Installing git..."
+        dnf install $QUIET_FLAG_Q -y git >"$QUIET_STDOUT"
+      fi
+      ;;
+    1)
+      if has_command git; then
+        log::info "Uninstalling git..."
+        dnf remove $QUIET_FLAG_Q -y git >"$QUIET_STDOUT"
+      fi
+      ;;
+    *) return "$status" ;;
+  esac
 }
 
 git::version() {

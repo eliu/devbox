@@ -1,57 +1,63 @@
-require vagrant
-require logging
-require config
-require setup
-require components/openjdk
+require vagrant logging config setup components/openjdk managed || return
 
-readonly M2_TEMPDIR="$(mktemp -d)"
-readonly M2_MAJOR="$(config::get installer.maven.version | cut -d '.' -f 1)"
-readonly M2_VERSION="$(config::get installer.maven.version)"
-readonly M2_MIRROR="https://mirrors.aliyun.com/apache/maven"
-readonly M2_URL="$M2_MIRROR/maven-${M2_MAJOR}/${M2_VERSION}/binaries/apache-maven-${M2_VERSION}-bin.tar.gz"
+maven::directory() {
+  local version
+  version=$(config::get installer.maven.version) || return
+  managed::directory maven "$version"
+}
 
-
-# ----------------------------------------------------------------
-# Install Maven
-# Scope: private
-# ----------------------------------------------------------------
 maven::installer() {
-  config::get installer.maven.enabled && {
-    openjdk::install
-    maven::install
-  } || maven::uninstall
+  local enabled
+  if config::get installer.maven.enabled; then enabled=0; else enabled=$?; fi
+  case "$enabled" in
+    0) maven::install ;;
+    1) maven::uninstall ;;
+    *) log::warn "Invalid installer.maven.enabled (expected true or false)"; return 22 ;;
+  esac
 }
 
 maven::accelerate() {
-  grep aliyun $VAGRANT_HOME/.m2/settings.xml > /dev/null 2>&1 || {
+  grep aliyun "$VAGRANT_HOME/.m2/settings.xml" > /dev/null 2>&1 || {
     log::info "Accelerating maven repo..."
-    mkdir -p $VAGRANT_HOME/.m2
-    cp /vagrant/lib/components/maven/settings.xml $VAGRANT_HOME/.m2/settings.xml
-    vg::chown $VAGRANT_HOME/.m2
+    mkdir -p "$VAGRANT_HOME/.m2" || return
+    cp /vagrant/lib/components/maven/settings.xml "$VAGRANT_HOME/.m2/settings.xml" || return
+    vg::chown "$VAGRANT_HOME/.m2"
   }
 }
 
 maven::install() {
-  has_command mvn || {
-    has_command java || log::fatal "You must install java platform first!"
-    log::info "Installing maven..."
-    log::verbose "Downloading maven from ${M2_URL}"
-    log::verbose "Temp dir is ${M2_TEMPDIR}"
-    curl -sSL ${M2_URL} -o "${M2_TEMPDIR}/apache-maven-${M2_VERSION}-bin.tar.gz"
-    log::verbose "Extracting files to /opt..."
-    tar zxf "${M2_TEMPDIR}/apache-maven-${M2_VERSION}-bin.tar.gz" -C /opt > /dev/null
-    maven::accelerate
-    setup::add_context "MAVEN_HOME" "export MAVEN_HOME=/opt/apache-maven-${M2_VERSION}"
-    setup::add_context "PATH" "export PATH=\$MAVEN_HOME/bin:\$PATH"
-  }
+  local directory version major
+  directory=$(maven::directory) || return
+  version=$(config::get installer.maven.version) || return
+  major=${version%%.*}
+  if has_command mvn; then
+    return 0
+  fi
+  # Refuse external directories before attempting any dependency installation.
+  if [[ -e $directory ]] && ! managed::owned maven "$directory"; then
+    managed::error "Keeping existing installation with unknown ownership: $directory"
+    return 1
+  fi
+  openjdk::install || return
+  has_command java || { managed::error "You must install java platform first!"; return 1; }
+  log::info "Installing maven..."
+  managed::install maven "$directory" "https://mirrors.aliyun.com/apache/maven/maven-${major}/${version}/binaries/apache-maven-${version}-bin.tar.gz" || return
+  maven::accelerate || return
+  setup::add_context MAVEN_HOME "export MAVEN_HOME=$directory" || return
+  setup::add_context PATH "export PATH=$directory/bin:\$PATH"
 }
 
 maven::uninstall() {
-  has_command mvn && {
-    setup::del_context "MAVEN_HOME"
-    log::info "Uninstalling maven..."
-    rm -fr /opt/apache-maven*
-  } || true
+  local directory pattern
+  directory=$(maven::directory) || return
+  if ! managed::owned maven "$directory"; then
+    log::warn "Keeping other/legacy Maven installations; no matching devbox marker at $directory."
+    return 0
+  fi
+  pattern=$(managed::context_pattern "$directory") || return
+  log::info "Uninstalling managed maven from $directory..."
+  managed::remove maven "$directory" || return
+  setup::del_context "$pattern"
 }
 
 # ----------------------------------------------------------------
