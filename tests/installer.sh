@@ -135,7 +135,7 @@ contains() {
 run 'bootstrap; require components/git; installer::main'
 equal "$status" 0 'strict mode and source from function'
 equal "$(sed -n '/^load:/p' "$fixture/trace")" \
-  $'load:setup\nload:network\nload:pip\nload:cri\nload:git\nload:openjdk\nload:maven\nload:npm\nload:epel' 'module order and load once'
+  $'load:setup\nload:network\nload:openjdk\nload:maven\nload:epel\nload:pip\nload:git\nload:npm\nload:cri' 'module order and load once'
 equal "$(sed -n '/^install:/p' "$fixture/trace")" \
   $'install:pip\ninstall:cri\ninstall:git\ninstall:openjdk\ninstall:maven\ninstall:npm\ninstall:epel' 'installation order'
 equal "$(sed -n '/^pre:/p; /^cache:/p; /^post:/p' "$fixture/trace")" \
@@ -144,6 +144,20 @@ equal "$(printf '%s\n' "$output" | sed -n 's/^VERSION|\([^|]*\)|.*/\1/p')" \
   $'PIP3\npodman\nGIT\nGIT\nOPENJDK\nMAVEN\nNODE\nNPM\nEPEL' 'summary order and actual CRI name'
 contains $'VERSION|GIT|git 1.0  with spaces\nVERSION|GIT|git second line'
 contains 'PROPERTY|DNS|192.0.2.53 192.0.2.54'
+
+# Preserve whitespace splitting for grouped, separate and mixed arguments.
+run '
+  source "$fixture/devbox.env"
+  require "logging config"
+  require components/openjdk components/maven
+  require "components/epel components/pip"
+  require components/git "components/npm components/cri"
+  require "$(printf "components/network\tsetup\ncomponents/git")"
+  require "components/openjdk components/maven" components/epel
+'
+equal "$status" 0 'grouped and mixed module arguments'
+equal "$(sed -n '/^load:/p' "$fixture/trace")" \
+  $'load:openjdk\nload:maven\nload:epel\nload:pip\nload:git\nload:npm\nload:cri\nload:network\nload:setup' 'whitespace splitting and deduplication'
 
 # Reorder and shorten the real registry, so a separate hardcoded execution list fails.
 run 'bootstrap; installer_components=("${installer_components[5]}" "${installer_components[0]}"); installer::main'
@@ -180,21 +194,30 @@ run 'bootstrap; git::installer() { false; tick unexpected; }; installer::main'
 equal "$status" 1 'errexit inside a component'
 equal "$(tail -n 1 "$fixture/trace")" install:cri 'failed command stops subsequent work'
 
-run 'bootstrap; require absent'
-equal "$status" 1 'missing module status'
-contains 'require: module not found: absent'
+for invocation in \
+  'require absent' \
+  'if require absent; then tick unexpected; fi' \
+  'load_missing() { require absent; tick unexpected; }; if load_missing; then tick unexpected; fi'; do
+  run "set +e; source \"\$fixture/devbox.env\"; exec 2> \"\$fixture/missing.stderr\"; $invocation; tick unexpected"
+  equal "$status" 1 'missing module terminates without errexit, including conditionals'
+  equal "$(< "$fixture/trace")" '' 'nothing runs after missing module'
+  equal "$output" '' 'missing module diagnostic uses stderr'
+  output=$(< "$fixture/missing.stderr")
+  contains "require: module not found: absent ($fixture/lib/absent.sh)"
+done
 mv "$fixture/lib/components/maven/init.sh" "$fixture/maven.saved"
-run 'bootstrap; installer::main'
+run 'set +e; if bootstrap; then installer::main; fi; tick unexpected'
 equal "$status" 1 'missing component stops loading'
 equal "$(tail -n 1 "$fixture/trace")" load:openjdk 'no later module or installation'
+contains "require: module not found: components/maven ($fixture/lib/components/maven/init.sh)"
 mv "$fixture/maven.saved" "$fixture/lib/components/maven/init.sh"
 printf '%s\n' 'return 43' > "$fixture/lib/broken.sh"
-run 'source "$fixture/devbox.env"; if require broken; then exit 91; else result=$?; fi; [[ ! ${module_loaded[broken]+loaded} ]]; exit "$result"'
-equal "$status" 43 'failed source status and cleared load marker'
+run 'source "$fixture/devbox.env"; if require broken; then exit 91; else exit $?; fi'
+equal "$status" 43 'failed source status'
 
 sed -i 's/installer.git.enabled=true/installer.git.enabled=invalid/' "$fixture/config.properties"
-run 'if source "$fixture/devbox.env"; then exit 91; else result=$?; fi; [[ ! ${module_loaded[logging]+loaded} ]]; exit "$result"'
-equal "$status" 1 'invalid config rejected before logging loads'
+run 'if source "$fixture/devbox.env"; then exit 91; else result=$?; fi; [[ ${module_loaded[config]+loaded} && ${module_loaded[logging]+loaded} ]] || exit 92; exit "$result"'
+equal "$status" 1 'invalid config rejected after config and logging load'
 contains 'installer.git.enabled must be true or false'
 sed -i 's/installer.git.enabled=invalid/installer.git.enabled=true/' "$fixture/config.properties"
 sed -i 's/logging.level=info/logging.level=verbose/' "$fixture/config.properties"

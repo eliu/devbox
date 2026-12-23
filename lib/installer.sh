@@ -1,3 +1,13 @@
+require logging config setup
+require components/network
+require components/openjdk
+require components/maven
+require components/epel
+require components/pip
+require components/git
+require components/npm
+require components/cri
+
 # module|enable property (empty means always)|installer|LABEL=version function ...
 # Keep this global when the module is sourced from require().
 declare -ga installer_components=(
@@ -9,18 +19,6 @@ declare -ga installer_components=(
   'npm|installer.npm.enabled|npm::installer|NODE=node::version NPM=npm::version'
   'epel|installer.epel.enabled|epel::installer|EPEL=epel::version'
 )
-
-installer::load_components() {
-  local entry component rest
-  require logging config setup components/network || return
-  for entry in "${installer_components[@]}"; do
-    IFS='|' read -r component rest <<< "$entry"
-    require "components/$component" || return
-  done
-}
-
-installer::load_components || return
-
 
 # ----------------------------------------------------------------
 # Pre-process before installation
