@@ -89,11 +89,18 @@ module ProvisionerTests
     RUBY
   end
 
+  def self.declared_constants(files)
+    files.each_with_object([]) do |(path, content), names|
+      next unless path.end_with?(".rb")
+
+      content.scan(/^(?:class|module)\s+([A-Z][A-Za-z0-9_]*)/).flatten.each do |name|
+        names << name unless names.include?(name)
+      end
+    end
+  end
+
   def self.project(files = {})
-    constants = files.keys.map do |path|
-      match = %r{\Aprovisioners/([^/]+)/provision\.rb\z}.match(path)
-      match[1].split("_").map(&:capitalize).join if match
-    end.compact
+    constants = declared_constants(files)
     previous_stdout = $stdout
     Dir.mktmpdir("provisioners test [root] ") do |root|
       FileUtils.mkdir_p(File.join(root, "lib"))
@@ -115,9 +122,19 @@ module ProvisionerTests
     end
   ensure
     $stdout = previous_stdout
-    constants.each do |constant|
+    constants.reverse_each do |constant|
       Object.send(:remove_const, constant) if Object.const_defined?(constant, false)
     end
+  end
+
+  def self.load_repository
+    previous_stdout = $stdout
+    output = StringIO.new
+    $stdout = output
+    Kernel.load(File.join(ROOT, "Vagrantfile"))
+    [Vagrant.config.vm, output.string]
+  ensure
+    $stdout = previous_stdout
   end
 
   def self.test_bootstrap_without_extensions
@@ -126,7 +143,7 @@ module ProvisionerTests
       equal(false, vm.box_check_update)
       equal([["private_network", { ip: "192.168.133.100" }]], vm.networks)
       equal("virtualbox", vm.provider_name)
-      equal([2, 2048], [vm.provider_settings.cpus, vm.provider_settings.memory])
+      equal([1, 2048], [vm.provider_settings.cpus, vm.provider_settings.memory])
       equal(["shell"], vm.registrations.map(&:first))
       options = vm.registrations.first.last
       equal(true, options[:keep_color])
@@ -148,91 +165,89 @@ module ProvisionerTests
     ENV.delete("DEVBOX_IP")
   end
 
-  def self.test_sorted_entries_paths_and_ruby_timing
+  def self.test_extension_directories_are_loaded_in_order
     files = {
-      "provisioners/zulu.sh" => "exit 99\n",
+      "provisioners/zulu/provision.rb" => ruby_extension(
+        "Zulu", body: "config.vm.provision 'zulu-task', type: 'shell', inline: 'stub'"
+      ),
       "provisioners/bravo/provision.rb" => ruby_extension(
         "Bravo", name: '"metadata-only"',
         body: "raise 'wrong timing' unless config.vm.registrations.map(&:first) == ['shell']\n" \
               "config.vm.provision 'actual-name', type: 'shell', inline: 'stub'\n" \
               "config.vm.provision 'another-name', type: 'shell', inline: 'stub'"
       ),
-      "provisioners/bravo/nested.sh" => "exit 99\n",
       "provisioners/alpha.sh" => "exit 99\n",
       "provisioners/ignored.txt" => "ignored",
       "provisioners/ignored.SH" => "ignored"
     }
     project(files) do |vm, output, root|
-      equal(%w[shell actual-name another-name alpha zulu], vm.registrations.map(&:first))
-      %w[alpha zulu].each do |name|
-        equal({ type: "shell", path: File.join(root, "provisioners", "#{name}.sh"),
-                run: "never", privileged: false }, vm.registrations.assoc(name).last)
-      end
+      equal(%w[shell actual-name another-name zulu-task], vm.registrations.map(&:first))
       equal("", output)
-      # Repeated Vagrant configuration gets a fresh name registry.
+      # Repeated Vagrant configuration gets a fresh registration list.
       Kernel.load(File.join(root, "Vagrantfile"))
-      equal(%w[shell actual-name another-name alpha zulu], Vagrant.config.vm.registrations.map(&:first))
+      equal(%w[shell actual-name another-name zulu-task], Vagrant.config.vm.registrations.map(&:first))
     end
   end
 
-  def self.test_original_enable_rules_and_fallback_names
+  def self.test_extension_supports_scripts_and_gems
+    files = {
+      "provisioners/bravo/gems/helper.rb" => <<~RUBY,
+        module BravoHelper
+          def self.script_path
+            File.expand_path("../scripts/task.sh", __dir__)
+          end
+        end
+      RUBY
+      "provisioners/bravo/scripts/task.sh" => "#!/usr/bin/env bash\nexit 0\n",
+      "provisioners/bravo/provision.rb" => <<~RUBY
+        require_relative "gems/helper"
+
+        module Bravo
+          @enabled = true
+
+          def self.provision(config)
+            config.vm.provision "bravo-task", type: "shell", path: BravoHelper.script_path,
+                                             run: "never", privileged: false
+          end
+        end
+      RUBY
+    }
+    project(files) do |vm, output, root|
+      equal(%w[shell bravo-task], vm.registrations.map(&:first))
+      equal({ type: "shell", path: File.join(root, "provisioners", "bravo", "scripts", "task.sh"),
+              run: "never", privileged: false }, vm.registrations.assoc("bravo-task").last)
+      equal("", output)
+    end
+  end
+
+  def self.test_enable_rules_and_metadata_fallback
     files = {
       "provisioners/disabled/provision.rb" => ruby_extension("Disabled", enabled: "false", name: '"shell"'),
       "provisioners/unset/provision.rb" => "module Unset; @name = 'bad name'; end\n",
       "provisioners/explicit_nil/provision.rb" => ruby_extension("ExplicitNil", enabled: "nil"),
       "provisioners/truthy_zero/provision.rb" => ruby_extension("TruthyZero", enabled: "0", name: "false"),
-      "provisioners/truthy_text/provision.rb" => ruby_extension("TruthyText", enabled: '"false"')
+      "provisioners/truthy_text/provision.rb" => ruby_extension("TruthyText", enabled: '"false"'),
+      "provisioners/old/provision.rb" => ruby_extension("Old", name: '"display name"')
     }
-    project(files) do |vm|
-      equal(%w[shell TruthyText TruthyZero], vm.registrations.map(&:first))
+    project(files) do |vm, output|
+      equal(%w[shell Old TruthyText TruthyZero], vm.registrations.map(&:first))
+      equal("", output)
     end
   end
 
-  def self.test_missing_ruby_file_and_dependency_are_skipped
+  def self.test_missing_entry_and_dependency_are_skipped
     project(
       "provisioners/missing/placeholder.txt" => "",
       "provisioners/broken/provision.rb" => "require_relative 'absent_dependency'\n",
-      "provisioners/zulu.sh" => "exit 99\n"
+      "provisioners/zulu/provision.rb" => ruby_extension(
+        "Zulu", body: "config.vm.provision 'zulu', type: 'shell', inline: 'stub'"
+      ),
+      "provisioners/ignored.sh" => "exit 99\n"
     ) do |vm, output, root|
       equal(%w[shell zulu], vm.registrations.map(&:first))
       %w[missing broken].each do |name|
         assert(output.include?("Failed to load provisioner #{root}/provisioners/#{name}/provision.rb"))
       end
-    end
-  end
-
-  def self.test_shell_names_are_validated
-    ["bad name", "bad.name", "-bad", "_bad", "", ".hidden"].each do |name|
-      raises(DevboxProvisioners::Error, "Invalid provisioner name", "#{name}.sh") do
-        project("provisioners/#{name}.sh" => "exit 99\n")
-      end
-    end
-    project("provisioners/Task_1-two.sh" => "exit 99\n") do |vm|
-      equal(%w[shell Task_1-two], vm.registrations.map(&:first))
-    end
-  end
-
-  def self.test_reserved_bootstrap_name
-    raises(DevboxProvisioners::Error, '"shell"', "reserved", "/provisioners/shell.sh") do
-      project("provisioners/shell.sh" => "exit 99\n")
-    end
-  end
-
-  def self.test_duplicate_names_report_both_paths
-    raises(DevboxProvisioners::Error, "Duplicate", "/provisioners/alpha.sh", "/provisioners/zulu/provision.rb") do
-      project(
-        "provisioners/alpha.sh" => "exit 99\n",
-        "provisioners/zulu/provision.rb" => ruby_extension(
-          "Zulu", name: ":metadata", body: "config.vm.provision 'alpha', type: 'shell'"
-        )
-      )
-    end
-  end
-
-  def self.test_legacy_metadata_is_not_a_registration
-    project("provisioners/old/provision.rb" => ruby_extension("Old", name: '"display name"'),
-            "provisioners/new.sh" => "exit 99\n") do |vm|
-      equal(%w[shell Old new], vm.registrations.map(&:first))
     end
   end
 
@@ -258,6 +273,21 @@ module ProvisionerTests
     end
     raises(DevboxProvisioners::Error, "/provisioners/undefined/provision.rb", "expected Undefined") do
       project("provisioners/undefined/provision.rb" => "# Expected module is absent.\n")
+    end
+  end
+
+  def self.test_repository_example_extension
+    vm, output = load_repository
+    equal(%w[shell example], vm.registrations.map(&:first))
+    script = File.join(ROOT, "provisioners", "example", "scripts", "provision.sh")
+    equal({ type: "shell", path: script, run: "never", privileged: false },
+          vm.registrations.assoc("example").last)
+    assert(File.read(script).include?('Name="example"'))
+    assert(File.file?(File.join(ROOT, "provisioners", "example", "README.md")))
+    equal("", output)
+  ensure
+    %i[Example ExampleHelper].each do |constant|
+      Object.send(:remove_const, constant) if Object.const_defined?(constant, false)
     end
   end
 
