@@ -176,16 +176,94 @@ module ProvisionerTests
               "config.vm.provision 'actual-name', type: 'shell', inline: 'stub'\n" \
               "config.vm.provision 'another-name', type: 'shell', inline: 'stub'"
       ),
+      "provisioners/alpha/provision.sh" => "#!/usr/bin/env bash\nexit 0\n",
       "provisioners/alpha.sh" => "exit 99\n",
       "provisioners/ignored.txt" => "ignored",
       "provisioners/ignored.SH" => "ignored"
     }
     project(files) do |vm, output, root|
-      equal(%w[shell actual-name another-name zulu-task], vm.registrations.map(&:first))
+      equal(%w[shell alpha actual-name another-name zulu-task], vm.registrations.map(&:first))
       equal("", output)
       # Repeated Vagrant configuration gets a fresh registration list.
       Kernel.load(File.join(root, "Vagrantfile"))
-      equal(%w[shell actual-name another-name zulu-task], Vagrant.config.vm.registrations.map(&:first))
+      equal(%w[shell alpha actual-name another-name zulu-task], Vagrant.config.vm.registrations.map(&:first))
+    end
+  end
+
+  def self.test_shell_entry_is_registered_directly
+    files = {
+      "provisioners/hello/provision.sh" => "#!/usr/bin/env bash\nexit 0\n"
+    }
+    project(files) do |vm, output, root|
+      script = File.join(root, "provisioners", "hello", "provision.sh")
+      equal(%w[shell hello], vm.registrations.map(&:first))
+      equal({ type: "shell", path: script, run: "never", privileged: false },
+            vm.registrations.assoc("hello").last)
+      equal("", output)
+    end
+  end
+
+  def self.test_ruby_and_shell_entries_can_cooperate
+    files = {
+      "provisioners/bravo/provision.sh" => "#!/usr/bin/env bash\nexit 0\n",
+      "provisioners/bravo/provision.rb" => <<~RUBY
+        module Bravo
+          @enabled = true
+
+          def self.provision(config)
+            config.vm.provision "bravo-up", type: "shell",
+                                             path: File.expand_path("provision.sh", __dir__),
+                                             args: "up", run: "never", privileged: false
+          end
+        end
+      RUBY
+    }
+    project(files) do |vm, output, root|
+      script = File.join(root, "provisioners", "bravo", "provision.sh")
+      equal(%w[shell bravo-up bravo], vm.registrations.map(&:first))
+      equal({ type: "shell", path: script, args: "up", run: "never", privileged: false },
+            vm.registrations.assoc("bravo-up").last)
+      equal({ type: "shell", path: script, run: "never", privileged: false },
+            vm.registrations.assoc("bravo").last)
+      equal("", output)
+    end
+  end
+
+  def self.test_ruby_can_claim_the_shell_task_name
+    files = {
+      "provisioners/custom/provision.sh" => "#!/usr/bin/env bash\nexit 0\n",
+      "provisioners/custom/provision.rb" => <<~RUBY
+        module Custom
+          @enabled = true
+
+          def self.provision(config)
+            config.vm.provision "custom", type: "shell",
+                                           path: File.expand_path("provision.sh", __dir__),
+                                           args: "run", run: "never", privileged: false
+          end
+        end
+      RUBY
+    }
+    project(files) do |vm, output, root|
+      script = File.join(root, "provisioners", "custom", "provision.sh")
+      equal(%w[shell custom], vm.registrations.map(&:first))
+      equal({ type: "shell", path: script, args: "run", run: "never", privileged: false },
+            vm.registrations.assoc("custom").last)
+      equal("", output)
+    end
+  end
+
+  def self.test_shell_entry_remains_when_ruby_is_disabled
+    files = {
+      "provisioners/quiet/provision.sh" => "#!/usr/bin/env bash\nexit 0\n",
+      "provisioners/quiet/provision.rb" => ruby_extension("Quiet", enabled: "false")
+    }
+    project(files) do |vm, output, root|
+      script = File.join(root, "provisioners", "quiet", "provision.sh")
+      equal(%w[shell quiet], vm.registrations.map(&:first))
+      equal({ type: "shell", path: script, run: "never", privileged: false },
+            vm.registrations.assoc("quiet").last)
+      equal("", output)
     end
   end
 
@@ -278,15 +356,15 @@ module ProvisionerTests
 
   def self.test_repository_example_extension
     vm, output = load_repository
-    equal(%w[shell example], vm.registrations.map(&:first))
-    script = File.join(ROOT, "provisioners", "example", "scripts", "provision.sh")
+    equal(%w[shell example helloworld], vm.registrations.map(&:first))
+    script = File.join(ROOT, "provisioners", "example", "provision.sh")
     equal({ type: "shell", path: script, run: "never", privileged: false },
           vm.registrations.assoc("example").last)
     assert(File.read(script).include?('Name="example"'))
     assert(File.file?(File.join(ROOT, "provisioners", "example", "README.md")))
     equal("", output)
   ensure
-    %i[Example ExampleHelper].each do |constant|
+    %i[Helloworld].each do |constant|
       Object.send(:remove_const, constant) if Object.const_defined?(constant, false)
     end
   end

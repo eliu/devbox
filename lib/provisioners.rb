@@ -7,12 +7,42 @@ module DevboxProvisioners
     directory = File.join(File.expand_path(root), "provisioners")
     return unless File.directory?(directory)
 
+    names = {}
     Dir.children(directory).sort.each do |entry|
       path = File.join(directory, entry)
       next unless File.directory?(path) && !entry.start_with?(".")
 
-      load_ruby(config, path)
+      load_directory(config, path, names)
     end
+  end
+
+  def self.load_directory(config, directory, names)
+    ruby_source = File.join(directory, "provision.rb")
+    shell_source = File.join(directory, "provision.sh")
+    has_ruby = File.file?(ruby_source)
+    has_shell = File.file?(shell_source)
+
+    if !has_ruby && !has_shell
+      puts "Failed to load provisioner #{ruby_source}: missing provision.rb or provision.sh"
+      return
+    end
+
+    before = config.vm.provisioners.length
+    load_ruby(config, directory) if has_ruby
+    ruby_names = config.vm.provisioners.drop(before).map { |item| item.name.to_s }.reject(&:empty?)
+    ruby_names.each { |name| register_name(name, ruby_source, names) }
+
+    return unless has_shell
+
+    name = File.basename(directory)
+    return if ruby_names.include?(name)
+
+    register_name(name, shell_source, names)
+    config.vm.provision name,
+                        type: "shell",
+                        path: shell_source,
+                        run: "never",
+                        privileged: false
   end
 
   def self.load_ruby(config, directory)
@@ -41,5 +71,13 @@ module DevboxProvisioners
     puts "Failed to load provisioner #{source}: #{error.message}"
   end
 
-  private_class_method :load_ruby
+  def self.register_name(name, source, names)
+    if names.key?(name)
+      raise Error, "Duplicate provisioner name #{name.inspect}: #{names.fetch(name)} and #{source}"
+    end
+
+    names[name] = source
+  end
+
+  private_class_method :load_directory, :load_ruby, :register_name
 end

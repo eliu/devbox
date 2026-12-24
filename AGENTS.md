@@ -16,20 +16,24 @@
 
 ## 2. 自定义 Provisioner 扩展机制
 
-- 所有自定义置备任务都必须实现为 `provisioners/<name>/` 下的 Ruby 扩展，加载器由 `Vagrantfile` 调用 `lib/provisioners.rb` 中的 `DevboxProvisioners.load` 发现并注册。不再支持直接放在 `provisioners/` 根目录的单文件 `.sh` 置备器，不得恢复该机制或把任务硬编码进 `Vagrantfile`、`lib/installer.sh`。
+- 所有自定义置备任务都必须实现为 `provisioners/<name>/` 下的扩展，加载器由 `Vagrantfile` 调用 `lib/provisioners.rb` 中的 `DevboxProvisioners.load` 发现并注册。不再支持直接放在 `provisioners/` 根目录的单文件 `.sh` 置备器，不得恢复该机制或把任务硬编码进 `Vagrantfile`、`lib/installer.sh`。
 - 扩展目录约定：
-  - `provision.rb` 是固定入口且必须存在。目录名按下划线分段并首字母大写映射为 Ruby 常量名，例如 `my_tasks` 对应 `MyTasks`。
-  - `scripts/` 存放扩展在虚拟机内执行的 Shell 脚本或其辅助模块。它们不会被自动注册为命令，必须由 `provision.rb` 通过 `config.vm.provision` 注册，并基于 `__dir__` / `File.expand_path` 提供绝对 `path`，不得依赖当前工作目录。
+  - 每个扩展目录至少包含 `provision.rb` 或 `provision.sh` 之一。两者都是可选入口，既可以单独使用，也可以放在同一扩展目录中协作。
+  - `provision.sh` 是 Shell 入口。加载器会把它直接注册为以目录名 `<name>` 命名的按需 Shell 任务，默认设置 `run: "never"` 和 `privileged: false`，并基于扩展目录生成绝对 `path`。脚本中的 `Name` 变量应与目录名一致。
+  - `provision.rb` 是 Ruby 入口。目录名按下划线分段并首字母大写映射为 Ruby 常量名，例如 `my_tasks` 对应 `MyTasks`；其中的 `@name` 应与目录名一致。
+  - 同一目录同时存在两个入口时先加载 Ruby。Ruby 可以注册额外任务，也可以基于 `__dir__` / `File.expand_path` 引用同目录的 `provision.sh` 并以自定义名称、参数或权限注册。若 Ruby 已注册与目录同名的任务，加载器不再重复注册该 Shell 入口；否则加载器补充名为 `<name>` 的直接 Shell 任务。
+  - `scripts/` 可选，用于存放不由加载器自动注册的辅助 Shell 脚本。Ruby 引用这些脚本时必须基于 `__dir__` / `File.expand_path` 提供绝对 `path`，不得依赖当前工作目录。
   - `gems/` 存放扩展在宿主机使用的 Ruby 辅助模块。`provision.rb` 必须使用 `require_relative` 显式加载自己直接依赖的模块，不得依赖全局 `$LOAD_PATH` 或调用方预先加载。
-  - 扩展名必须同时作为 `provisioners/<name>/` 目录名、`provision.rb` 中的 `@name` 值和 `scripts/provision.sh` 中的 `Name` 变量值；三者必须一致。
-  - 新增扩展可运行 `scripts/mkext.sh --name <name>` 或 `scripts/mkext.ps1 -Name <name>` 生成标准骨架。两个生成脚本必须保持等价输出，校验名称合法性，并在目标目录已存在时拒绝覆盖。
-  - 扩展专用的配置和数据文件应与 `provision.rb` 放在同一扩展目录中，不放在仓库根目录或其他扩展目录。
+  - 扩展专用的配置和数据文件应与入口放在同一扩展目录中，不放在仓库根目录或其他扩展目录。
+  - 新增扩展可运行 `scripts/mkext.sh --name <name>` 或 `scripts/mkext.ps1 -Name <name>` 生成直接 Shell 入口骨架。两个生成脚本必须保持等价输出，校验名称合法性，并在目标目录已存在时拒绝覆盖。
 - `provision.rb` 契约：
-  - 定义与目录名映射一致的 Ruby 类或模块，并提供类方法 `self.provision(config)`。只有 `@enabled` 为 Ruby 真值时才调用；应使用布尔值 `true`/`false`，不要用字符串表示开关。
+  - 定义与目录名映射一致的 Ruby 类或模块，并提供类方法 `self.provision(config)`。只有 `@enabled` 为 Ruby 真值时才调用；应使用布尔值 `true`/`false`，不要用字符串表示开关。该开关只控制 Ruby 入口，不影响同目录直接注册的 Shell 入口。
   - `@name` 仅是元数据。实际任务名由 `config.vm.provision` 的第一个参数决定，一个扩展可以注册多个任务。
   - 按需任务应显式设置 `run: "never"`；执行时机、权限和依赖由扩展自行声明。Ruby 扩展在宿主机加载并直接操作 Vagrant `config`，只允许运行可信代码，不要假定虚拟机内的文件或服务已经存在。
-  - `scripts/` 中的脚本在虚拟机内独立运行，需要公共能力时必须遵守第 1 节：先加载 `/vagrant/include/devbox.env`，再 `require` 所需模块。
-- 加载器只扫描 `provisioners/` 的直属可见目录；普通文件和隐藏目录应被忽略。`provisioners/example/` 是标准编写样例，`scripts/mkext.*` 是标准生成入口；变更扩展契约时必须同步更新 `lib/provisioners.rb`、`tests/provisioners.rb`、`scripts/mkext.sh`、`scripts/mkext.ps1`、`tests/mkext.sh`、`provisioners/example/README.md` 和主 `README.md`。
+- `provision.sh` 契约：
+  - 作为独立 Shell 入口时直接由加载器注册，不依赖 `provision.rb`；与 Ruby 入口共存时仍可被 Ruby 以其他任务名注册。
+  - 在虚拟机内独立运行，需要公共能力时必须遵守第 1 节：先加载 `/vagrant/include/devbox.env`，再 `require` 所需模块。
+- 加载器只扫描 `provisioners/` 的直属可见目录；普通文件和隐藏目录应被忽略。`provisioners/example/` 是标准 Shell 样例，`provisioners/helloworld/` 是仅 Ruby 入口样例，`scripts/mkext.*` 是标准生成入口；变更扩展契约时必须同步更新 `lib/provisioners.rb`、`tests/provisioners.rb`、`scripts/mkext.sh`、`scripts/mkext.ps1`、`tests/mkext.sh`、`provisioners/example/README.md` 和主 `README.md`。
 
 ## 3. 项目架构与语言边界
 
@@ -37,7 +41,7 @@
 - 分层与语言：
   - 宿主机编排层使用 Ruby/Vagrant DSL。`Vagrantfile` 负责虚拟机、网络、VirtualBox 资源、引导步骤和加载扩展；`lib/provisioners.rb` 负责宿主机侧的扩展发现、校验和任务注册。
   - 虚拟机引导与核心库使用 Bash 5 和 Rocky Linux 的 GNU 工具。`include/devbox.env` 初始化模块加载器、配置和日志环境；`lib/*.sh` 提供配置、日志、环境、仓库、用户和受管安装等公共能力；`lib/components/<component>/init.sh` 实现组件的安装、卸载和版本查询；`lib/installer.sh` 按 `installer_components` 的顺序编排预处理、组件执行、后处理和版本摘要。
-  - 每个自定义置备器都是 Ruby 宿主机扩展，并可按需在扩展自己的 `scripts/` 中携带 Bash 虚拟机脚本。Ruby 用于 Vagrant 配置和宿主侧编排，Bash 用于虚拟机内配置与安装，不要把两层职责混在一起。
+  - 自定义置备扩展可以由 Ruby 宿主机入口、Shell 入口或两者组成。Ruby 用于 Vagrant 配置和宿主侧编排，Bash 用于虚拟机内配置与安装；两者既能独立成为入口，也可在同一个扩展中协作。
   - 仓库根目录的 `scripts/` 存放宿主机开发工具 `mkext.sh` 和 `mkext.ps1`，不是虚拟机内的置备组件；它们不得依赖客户机路径或通过 `/vagrant/include/devbox.env` 加载。
   - `config.properties` 是受校验的配置数据，由 Bash 的 `config` 模块解析，不是可执行脚本。离线测试使用 Ruby 3 与 Bash 5/GNU 工具，不得为测试引入真实虚拟机和外部网络依赖。
 - 启动链路为：`Vagrantfile` 引导脚本 -> `source /vagrant/include/devbox.env` -> `require installer` -> `installer::main` -> `installer_components` 中的组件 -> 摘要输出。自定义置备任务由 `Vagrantfile` 在引导步骤之后动态注册。

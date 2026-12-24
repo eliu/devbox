@@ -24,22 +24,10 @@ repo="$work/bash-repo"
 make_repo "$repo"
 bash "$repo/scripts/mkext.sh" --name my_tasks >"$work/stdout" 2>"$work/stderr"
 target="$repo/provisioners/my_tasks"
-[[ -f $target/provision.rb ]] || fail 'missing provision.rb'
-[[ -f $target/gems/my_tasks_helper.rb ]] || fail 'missing Bash extension helper'
-[[ -f $target/scripts/provision.sh ]] || fail 'missing scripts/provision.sh'
-assert_contains 'class MyTasks' "$target/provision.rb" 'wrong Ruby class name'
-assert_contains 'require_relative "gems/my_tasks_helper"' "$target/provision.rb" 'wrong helper require'
-assert_contains '@name = "my_tasks"' "$target/provision.rb" 'wrong @name'
-assert_contains 'path: MyTasksHelper.script_path' "$target/provision.rb" 'wrong script helper'
-assert_contains 'module MyTasksHelper' "$target/gems/my_tasks_helper.rb" 'wrong helper module'
-assert_contains 'File.expand_path("../scripts/provision.sh", __dir__)' "$target/gems/my_tasks_helper.rb" 'wrong script path'
-assert_contains 'Name="my_tasks"' "$target/scripts/provision.sh" 'wrong Name in provision.sh'
-assert_contains 'log::info "Hello from ${Name} extension!"' "$target/scripts/provision.sh" 'Name is not used by provision.sh'
-bash -n "$target/scripts/provision.sh"
-if command -v ruby >/dev/null 2>&1; then
-  ruby -c "$target/provision.rb" >/dev/null
-  ruby -c "$target/gems/my_tasks_helper.rb" >/dev/null
-fi
+[[ -f $target/provision.sh ]] || fail 'missing provision.sh'
+assert_contains 'Name="my_tasks"' "$target/provision.sh" 'wrong Name in provision.sh'
+assert_contains 'log::info "Hello from ${Name} extension!"' "$target/provision.sh" 'Name is not used by provision.sh'
+bash -n "$target/provision.sh"
 
 printf '%s\n' 'keep' > "$target/sentinel"
 if bash "$repo/scripts/mkext.sh" --name my_tasks >"$work/stdout" 2>"$work/stderr"; then
@@ -59,11 +47,10 @@ fi
 [[ ! -s $work/stdout ]] || fail 'error wrote to stdout'
 
 bash "$repo/scripts/mkext.sh" --name FooBar >/dev/null
-assert_contains 'class Foobar' "$repo/provisioners/FooBar/provision.rb" 'mixed-case mapping differs from loader'
-[[ -f $repo/provisioners/FooBar/gems/FooBar_helper.rb ]] || fail 'helper filename did not preserve extension name'
+assert_contains 'Name="FooBar"' "$repo/provisioners/FooBar/provision.sh" 'mixed-case name was not preserved'
 
 bash "$repo/scripts/mkext.sh" --name=inline_tasks >/dev/null
-assert_contains 'Name="inline_tasks"' "$repo/provisioners/inline_tasks/scripts/provision.sh" '--name=<value> form failed'
+assert_contains 'Name="inline_tasks"' "$repo/provisioners/inline_tasks/provision.sh" '--name=<value> form failed'
 
 if command -v pwsh >/dev/null 2>&1; then
   ps_repo="$work/ps-repo"
@@ -75,10 +62,8 @@ if command -v pwsh >/dev/null 2>&1; then
   fi
   pwsh -NoProfile -File "$ps_script" -Name ps_tasks >/dev/null
   ps_target="$ps_repo/provisioners/ps_tasks"
-  assert_contains 'class PsTasks' "$ps_target/provision.rb" 'PowerShell generated wrong class'
-  assert_contains '@name = "ps_tasks"' "$ps_target/provision.rb" 'PowerShell generated wrong @name'
-  assert_contains 'Name="ps_tasks"' "$ps_target/scripts/provision.sh" 'PowerShell generated wrong Name'
-  [[ -f $ps_target/gems/ps_tasks_helper.rb ]] || fail 'PowerShell generated wrong helper file'
+  [[ -f $ps_target/provision.sh ]] || fail 'PowerShell did not create provision.sh'
+  assert_contains 'Name="ps_tasks"' "$ps_target/provision.sh" 'PowerShell generated wrong Name'
   if pwsh -NoProfile -File "$ps_script" -Name ps_tasks >"$work/ps-out" 2>"$work/ps-err"; then
     fail 'PowerShell overwrote existing extension'
   fi
@@ -97,10 +82,8 @@ if command -v pwsh >/dev/null 2>&1; then
   fi
   bash "$parity_bash/scripts/mkext.sh" --name shared_ext >/dev/null
   pwsh -NoProfile -File "$parity_ps_script" -Name shared_ext >/dev/null
-  for relative in provision.rb gems/shared_ext_helper.rb scripts/provision.sh; do
-    cmp "$parity_bash/provisioners/shared_ext/$relative" "$parity_ps/provisioners/shared_ext/$relative" ||
-      fail "generators differ for $relative"
-  done
+  cmp "$parity_bash/provisioners/shared_ext/provision.sh" "$parity_ps/provisioners/shared_ext/provision.sh" ||
+    fail 'generators differ for provision.sh'
 fi
 
 printf 'mkext tests passed\n'

@@ -20,15 +20,6 @@ if (Test-Path -LiteralPath $target) {
   exit 1
 }
 
-$constant = (@($Name -split '_') | ForEach-Object {
-  $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1).ToLowerInvariant()
-}) -join ''
-
-$scriptsDir = Join-Path $target 'scripts'
-$gemsDir = Join-Path $target 'gems'
-New-Item -ItemType Directory -Force -Path $scriptsDir | Out-Null
-New-Item -ItemType Directory -Force -Path $gemsDir | Out-Null
-
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-Utf8File {
   param(
@@ -42,36 +33,7 @@ function Write-Utf8File {
   [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
-$provision = @"
-# frozen_string_literal: true
-
-require_relative "gems/@NAME@_helper"
-
-class @CONSTANT@
-  @name = "@NAME@"
-  @enabled = true
-
-  def self.provision(config)
-    config.vm.provision @name,
-                        type: "shell",
-                        path: @CONSTANT@Helper.script_path,
-                        run: "never",
-                        privileged: false
-  end
-end
-"@
-Write-Utf8File (Join-Path $target 'provision.rb') ($provision.Replace('@NAME@', $Name).Replace('@CONSTANT@', $constant))
-
-$helper = @"
-# frozen_string_literal: true
-
-module @CONSTANT@Helper
-  def self.script_path
-    File.expand_path("../scripts/provision.sh", __dir__)
-  end
-end
-"@
-Write-Utf8File (Join-Path $gemsDir ($Name + '_helper.rb')) ($helper.Replace('@CONSTANT@', $constant))
+New-Item -ItemType Directory -Force -Path $target | Out-Null
 
 $script = @"
 #!/usr/bin/env bash
@@ -84,6 +46,6 @@ require logging
 
 log::info "Hello from `${Name} extension!"
 "@
-Write-Utf8File (Join-Path $scriptsDir 'provision.sh') ($script.Replace('@NAME@', $Name))
+Write-Utf8File (Join-Path $target 'provision.sh') ($script.Replace('@NAME@', $Name))
 
 Write-Output "Created $target"

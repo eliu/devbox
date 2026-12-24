@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require_relative "gems/helloworld_helper"
-
 class Helloworld
   @name = "helloworld"
   @enabled = true
@@ -9,7 +7,13 @@ class Helloworld
   def self.provision(config)
     config.vm.provision @name,
                         type: "shell",
-                        path: HelloworldHelper.script_path,
+                        inline: <<~SHELL,
+                          #!/usr/bin/env bash
+                          set -euo pipefail
+                          source /vagrant/include/devbox.env
+                          require logging
+                          log::info "Hello from helloworld extension!"
+                        SHELL
                         run: "never",
                         privileged: false
   end

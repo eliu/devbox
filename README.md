@@ -114,27 +114,28 @@ default: VERSION    NPM      11.3.0
 
 ## 置备器
 
-先执行 `vagrant up` 启动虚拟机。所有自定义置备任务均以 Ruby 扩展的形式放在 `provisioners/<name>/` 下，入口固定为 `provision.rb`；不再支持直接放在 `provisioners/` 根目录的单文件 `.sh` 置备器。
+先执行 `vagrant up` 启动虚拟机。自定义置备任务放在 `provisioners/<name>/` 下；扩展入口可以是目录根部的 `provision.rb` 或 `provision.sh`，两者既可独立使用，也可放在同一目录中协作。不再支持直接放在 `provisioners/` 根目录的单文件 `.sh` 置备器。
 
 ### 扩展目录
 
 ```text
 provisioners/<name>/
-├── provision.rb          # 必需，固定入口
-├── scripts/              # 可选，虚拟机内执行的 Shell 脚本
-│   └── provision.sh
+├── provision.sh          # 可选，Shell 入口；存在时直接注册为 <name> 任务
+├── provision.rb          # 可选，Ruby 入口；用于 Vagrant 配置或注册多个任务
+├── scripts/              # 可选，仅供 Ruby 引用的辅助 Shell 脚本
 ├── gems/                 # 可选，宿主机 Ruby 辅助模块
-│   └── helper.rb
 └── config/               # 可选，扩展自己的配置或数据
 ```
 
-- 加载器只扫描 `provisioners/` 的直属可见目录，并按目录名排序加载。目录名按下划线分段并首字母大写后得到 Ruby 常量名，例如 `my_tasks` 对应 `MyTasks`。
-- `provision.rb` 定义该常量，并提供类方法 `self.provision(config)`。`@enabled` 为真时才调用；`@name` 只是元数据，任务名由 `config.vm.provision` 的第一个参数决定。
-- 扩展名同时用于目录名、`provision.rb` 的 `@name` 和 `scripts/provision.sh` 中的 `Name` 变量，三者必须保持一致。
-- 宿主机 Ruby 辅助模块放在 `gems/`，由 `provision.rb` 使用 `require_relative` 显式加载。
-- 虚拟机内执行的脚本放在 `scripts/`，由 `provision.rb` 通过 `config.vm.provision` 的 `path` 注册。请基于 `__dir__` 或 `File.expand_path` 生成路径，不要依赖当前工作目录。
-- Shell 脚本在独立会话中执行，不继承引导脚本的函数。需要公共能力时，先执行 `source /vagrant/include/devbox.env`，再用 `require` 导入模块。
-- 按需任务应设置 `run: "never"`，否则 `vagrant up` 或 `vagrant provision` 时也会运行。Ruby 扩展会直接在宿主机执行，请只使用可信代码。
+- 加载器按目录名排序扫描 `provisioners/` 的直属可见目录。每个扩展目录至少包含 `provision.rb` 或 `provision.sh` 之一。
+- **仅 `provision.sh`**：加载器将其直接注册为名为 `<name>` 的按需 Shell 任务，无需 Ruby 包装。该任务使用绝对脚本路径，并默认设置 `run: "never"`、`privileged: false`。
+- **仅 `provision.rb`**：Ruby 入口自行通过 `config.vm.provision` 注册一个或多个任务。目录名按下划线分段并首字母大写映射为 Ruby 常量名，例如 `my_tasks` 对应 `MyTasks`。
+- **两者同时存在**：先加载 Ruby，再处理 Shell。Ruby 可以注册额外任务，也可以用 `File.expand_path("provision.sh", __dir__)` 引用同目录脚本并设置自定义任务名、参数或权限；如果 Ruby 已经注册了与目录同名的任务，加载器不再重复注册该 Shell 入口，否则会补充名为 `<name>` 的直接 Shell 任务。
+- 扩展名应与目录名一致；存在 `provision.rb` 的 `@name` 和 `provision.sh` 的 `Name` 变量时也应保持一致。
+- `scripts/` 中的辅助脚本不会被自动注册，只能由入口显式引用。Ruby 引用脚本时必须基于 `__dir__` / `File.expand_path` 提供绝对路径，不得依赖当前工作目录。
+- Shell 入口在独立会话中执行，不继承引导脚本的函数。需要公共能力时，先执行 `source /vagrant/include/devbox.env`，再用 `require` 导入模块。
+- `provision.rb` 定义与目录名映射一致的类或模块，并提供类方法 `self.provision(config)`；`@enabled` 为真时才调用，该开关不影响同目录直接注册的 Shell 入口。宿主机 Ruby 辅助模块放在 `gems/`，并通过 `require_relative` 显式加载。
+- 按需任务应设置 `run: "never"`。Ruby 扩展会直接在宿主机执行，请只使用可信代码。
 
 ### 创建扩展
 
@@ -148,15 +149,15 @@ bash scripts/mkext.sh --name my_tasks
 .\scripts\mkext.ps1 -Name my_tasks
 ```
 
-名称只能包含英文字母、数字和下划线，并且必须以字母开头，不能有连续或末尾下划线。脚本会创建 `provisioners/<name>/`、`provision.rb`、`scripts/provision.sh` 和 `gems/<name>_helper.rb`，并把名称写入目录名、`@name` 和 `Name`；目标目录已存在时不会覆盖。
+名称只能包含英文字母、数字和下划线，并且必须以字母开头，不能有连续或末尾下划线。脚本会创建 `provisioners/<name>/provision.sh`，并把名称写入 `Name`；目标目录已存在时不会覆盖。需要宿主机配置或多个任务时，再手动添加 `provision.rb`。
 
-完整样例位于 [`provisioners/example/`](provisioners/example/README.md)。加载样例后会注册 `example` 任务，可通过下面的命令运行：
+Shell 入口样例位于 [`provisioners/example/`](provisioners/example/README.md)，仅 Ruby 入口样例位于 [`provisioners/helloworld/provision.rb`](provisioners/helloworld/provision.rb)。加载样例后会直接注册 `example` 任务，可通过下面的命令运行：
 
 ```sh
 vagrant provision --provision-with example
 ```
 
-编写新扩展时，复制 `example/`，按样例中的步骤修改目录名、Ruby 常量名和 `provision.rb` 即可，无需修改 `Vagrantfile`。
+编写新扩展时，复制 `example/` 并按样例修改目录名和 `Name` 即可，无需修改 `Vagrantfile`。
 
 ## 维护与测试
 
